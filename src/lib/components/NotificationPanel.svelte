@@ -9,7 +9,12 @@
     clearAllNotifications,
   } from "$lib/notifications.js";
   import { timeAgo } from "$lib/time.js";
-  import { buildAtUri, BOARD_COLLECTION } from "$lib/tid.js";
+  import {
+    boardPath,
+    boardUriOf,
+    parseBoardUri,
+    parsePrivateBoardUri,
+  } from "$lib/tid.js";
   import AuthorBadge from "./AuthorBadge.svelte";
   import { goto } from "$app/navigation";
 
@@ -24,7 +29,7 @@
   const boardNameByUri = $derived.by(() => {
     const map = new Map<string, string>();
     for (const b of boards.current ?? []) {
-      const uri = buildAtUri(b.did, BOARD_COLLECTION, b.rkey);
+      const uri = boardUriOf(b);
       map.set(uri, b.name);
     }
     return map;
@@ -44,13 +49,16 @@
   }
 
   function notificationPath(n: Notification): string {
-    // boardUri format: at://did:plc:xxx/dev.skyboard.board/rkey
-    const parts = n.boardUri.replace("at://", "").split("/");
-    const did = parts[0];
-    const boardRkey = parts[parts.length - 1];
-    let path = `/board/${did}/${boardRkey}`;
+    const privateRef = parsePrivateBoardUri(n.boardUri);
+    const ref = privateRef ?? parseBoardUri(n.boardUri);
+    if (!ref) return "/";
+    let path = boardPath({
+      did: ref.ownerDid,
+      rkey: ref.rkey,
+      private: !!privateRef,
+    });
 
-    // taskUri format: at://did:plc:xxx/dev.skyboard.task/rkey
+    // The last segment of any task URI is its rkey
     if (n.taskUri) {
       const taskRkey = n.taskUri.split("/").pop();
       if (taskRkey) path += `#task-${taskRkey}`;

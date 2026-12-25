@@ -5,7 +5,7 @@
   import { createOp } from "$lib/ops.js";
   import { getActionStatus } from "$lib/permissions.js";
   import type { PermissionStatus } from "$lib/permissions.js";
-  import { TASK_COLLECTION, buildAtUri } from "$lib/tid.js";
+  import { taskUriOf } from "$lib/tid.js";
   import {
     getDraggedCard,
     registerColumn,
@@ -140,7 +140,7 @@
     if (task.ownerDid === boardOwnerDid) return false;
     if (ownerTrustedDids.has(task.ownerDid)) return false;
     // On open boards, check if the task has been approved
-    const taskUri = buildAtUri(task.ownerDid, TASK_COLLECTION, task.rkey);
+    const taskUri = taskUriOf(task);
     if (boardOpen && approvedUris.has(taskUri)) return false;
     return true;
   }
@@ -287,14 +287,10 @@
           {allTasks}
           currentUserDid={did}
           pending={isTaskPending(task)}
-          commentCount={commentCounts.get(
-            `at://${task.ownerDid}/dev.skyboard.task/${task.rkey}`,
-          ) ?? 0}
-          reactions={reactionsByTask.get(
-            `at://${task.ownerDid}/dev.skyboard.task/${task.rkey}`,
-          )}
+          commentCount={commentCounts.get(taskUriOf(task)) ?? 0}
+          reactions={reactionsByTask.get(taskUriOf(task))}
           {onreact}
-          taskUri={`at://${task.ownerDid}/dev.skyboard.task/${task.rkey}`}
+          taskUri={taskUriOf(task)}
           {boardLabels}
           {onedit}
           {readonly}

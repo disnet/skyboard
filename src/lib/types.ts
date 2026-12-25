@@ -23,6 +23,7 @@ export interface Board {
   labels?: Label[];
   open?: boolean;
   archived?: boolean;
+  private?: boolean; // Local-only: lives in an atproto space, not the public repo
   createdAt: string;
   syncStatus: SyncStatus;
 }

@@ -2,6 +2,7 @@ import { db } from "./db.js";
 import { generateTID, COMMENT_COLLECTION } from "./tid.js";
 import { getAuth } from "./auth.svelte.js";
 import type { Comment, CommentRecord } from "./types.js";
+import { deleteBoardRecord } from "./space-api.js";
 import { notifyPendingWrite } from "./sync.js";
 
 export async function createComment(
@@ -29,11 +30,13 @@ export async function deleteComment(comment: Comment): Promise<void> {
     const auth = getAuth();
     if (auth.agent) {
       try {
-        await auth.agent.com.atproto.repo.deleteRecord({
-          repo: comment.did,
-          collection: COMMENT_COLLECTION,
-          rkey: comment.rkey,
-        });
+        await deleteBoardRecord(
+          auth.agent,
+          comment.did,
+          comment.boardUri,
+          COMMENT_COLLECTION,
+          comment.rkey,
+        );
       } catch (err) {
         console.error("Failed to delete comment from PDS:", err);
       }

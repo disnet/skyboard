@@ -4,9 +4,17 @@ import {
   buildAtprotoLoopbackClientMetadata,
 } from "@atproto/oauth-client-browser";
 import { openDb, closeDb } from "./db.js";
+import { ALL_COLLECTIONS, BOARD_SPACE_TYPE } from "./tid.js";
 
-const OAUTH_SCOPE =
-  "atproto repo:dev.skyboard.board repo:dev.skyboard.task repo:dev.skyboard.op repo:dev.skyboard.trust repo:dev.skyboard.comment repo:dev.skyboard.approval repo:dev.skyboard.reaction";
+// Keep in sync with static/client-metadata.json
+const OAUTH_SCOPE = [
+  "atproto",
+  ...ALL_COLLECTIONS.map((c) => `repo:${c}`),
+  // Private boards, the user's own and other people's. Naming the collections
+  // means sign-in doesn't depend on resolving the published space lexicon.
+  // Hosts without spaces support ignore this scope.
+  `space:${BOARD_SPACE_TYPE}?authority=*&${ALL_COLLECTIONS.map((c) => `collection=${c}`).join("&")}&manage=create&manage=update&manage=delete`,
+].join(" ");
 
 let agent = $state<Agent | null>(null);
 let did = $state<string | null>(null);

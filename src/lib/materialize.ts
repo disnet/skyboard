@@ -1,4 +1,4 @@
-import { buildAtUri, TASK_COLLECTION } from "./tid.js";
+import { taskUriOf } from "./tid.js";
 import { generateKeyBetween } from "fractional-indexing";
 import type { Task, Op, OpFields, MaterializedTask } from "./types.js";
 import { isTrusted } from "./permissions.js";
@@ -60,7 +60,7 @@ export function materializeTasks(
   }
 
   return uniqueTasks.map((task) => {
-    const taskUri = buildAtUri(task.did, TASK_COLLECTION, task.rkey);
+    const taskUri = taskUriOf(task);
     const taskOps = opsByTask.get(taskUri) || [];
 
     // Only apply ops from trusted sources: board owner, task owner, trusted users, current user

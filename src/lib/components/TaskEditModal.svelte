@@ -12,7 +12,12 @@
   import { deleteTaskFromPDS, notifyPendingWrite } from "$lib/sync.js";
   import { getActionStatus, isContentVisible } from "$lib/permissions.js";
   import type { PermissionStatus } from "$lib/permissions.js";
-  import { COMMENT_COLLECTION, buildAtUri, generateTID } from "$lib/tid.js";
+  import {
+    boardUriOf,
+    commentUriOf,
+    generateTID,
+    taskUriOf,
+  } from "$lib/tid.js";
   import AuthorBadge from "./AuthorBadge.svelte";
   import MentionText from "./MentionText.svelte";
   import MentionTextarea from "./MentionTextarea.svelte";
@@ -240,17 +245,12 @@
   );
 
   // Comment-related derivations
-  const taskUri = $derived(
-    `at://${task.ownerDid}/dev.skyboard.task/${task.rkey}`,
-  );
+  const taskUri = $derived(taskUriOf(task));
 
   const taskTitleByUri = $derived.by(() => {
     const map = new Map<string, string>();
     for (const t of allTasks) {
-      map.set(
-        `at://${t.ownerDid}/dev.skyboard.task/${t.rkey}`,
-        t.effectiveTitle,
-      );
+      map.set(taskUriOf(t), t.effectiveTitle);
     }
     return map;
   });
@@ -261,7 +261,7 @@
     while (changed) {
       changed = false;
       for (const t of allTasks) {
-        const uri = `at://${t.ownerDid}/dev.skyboard.task/${t.rkey}`;
+        const uri = taskUriOf(t);
         if (uri === taskUri || descendants.has(uri)) continue;
         if (
           t.effectiveParentTaskUri === taskUri ||
@@ -275,7 +275,7 @@
     }
     return allTasks
       .filter((t) => {
-        const uri = `at://${t.ownerDid}/dev.skyboard.task/${t.rkey}`;
+        const uri = taskUriOf(t);
         return (
           uri !== taskUri &&
           !descendants.has(uri) &&
@@ -308,7 +308,7 @@
   // Only show comments from visible users
   const taskComments = $derived.by(() => {
     return allTaskComments.filter((c) => {
-      const commentUri = buildAtUri(c.did, COMMENT_COLLECTION, c.rkey);
+      const commentUri = commentUriOf(c);
       return isContentVisible(
         c.did,
         currentUserDid,
@@ -439,7 +439,7 @@
   const parentMenuOptions = $derived([
     { uri: "", title: "No parent", meta: "Top-level task" },
     ...filteredParentOptions.map((option) => ({
-      uri: `at://${option.ownerDid}/dev.skyboard.task/${option.rkey}`,
+      uri: taskUriOf(option),
       title: option.effectiveTitle,
       meta: "Parent task",
     })),
@@ -559,10 +559,9 @@
     const labelName = newLabelName.trim();
     if (!labelName || !boardUri) return;
 
-    // Find the board by rkey from boardUri
-    const parts = boardUri.split("/");
-    const boardRkey = parts[parts.length - 1];
-    const board = await db.boards.where("rkey").equals(boardRkey).first();
+    const board = await db.boards
+      .filter((b) => boardUriOf(b) === boardUri)
+      .first();
     if (!board?.id) return;
 
     const newLabel: Label = {
@@ -1113,7 +1112,7 @@
                   <span class="parent-option-meta">Top-level task</span>
                 </button>
                 {#each filteredParentOptions as option, i (option.ownerDid + option.rkey)}
-                  {@const optionUri = `at://${option.ownerDid}/dev.skyboard.task/${option.rkey}`}
+                  {@const optionUri = taskUriOf(option)}
                   {@const optionIndex = i + 1}
                   <button
                     class="parent-option"

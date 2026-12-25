@@ -23,6 +23,17 @@ applies it directly.
 [Constellation]: https://constellation.microcosm.blue/
 [Jetstream]: https://github.com/bluesky-social/jetstream
 
+### Private boards
+
+Boards are public unless you tick **Private** when creating one. A private board
+is an [atproto space]: its records are only served to people the owner adds
+under **Access**. Everyone's PDS must support spaces, and sessions from before
+this feature need to sign out and back in to grant permission. This is access
+control, not end-to-end encryption, so the PDSes involved can read the data.
+Existing boards can't be converted, and the CLI only sees public boards.
+
+[atproto space]: https://atproto.com/specs/space
+
 ## Architecture
 
 Three public services divide the work. **Constellation** is a global atproto

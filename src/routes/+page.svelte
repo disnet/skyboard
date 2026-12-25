@@ -3,7 +3,15 @@
   import { db } from "$lib/db.js";
   import { useLiveQuery } from "$lib/db.svelte.js";
   import { getAuth } from "$lib/auth.svelte.js";
-  import { generateTID, BOARD_COLLECTION, buildAtUri } from "$lib/tid.js";
+  import {
+    boardPath,
+    buildBoardUri,
+    generateTID,
+    parseBoardUri,
+    parsePrivateBoardUri,
+    type BoardRef,
+  } from "$lib/tid.js";
+  import { createBoardSpace, describeSpaceError } from "$lib/space-api.js";
   import type { Board, Column } from "$lib/types.js";
   import { loadBoardFromConstellation } from "$lib/constellation.js";
   import { watchBoard } from "$lib/jetstream.js";
@@ -32,7 +40,9 @@
   let showArchived = $state(false);
   let newBoardName = $state("");
   let newBoardDescription = $state("");
+  let newBoardPrivate = $state(false);
   let creating = $state(false);
+  let createError = $state("");
   let joinUri = $state("");
   let joining = $state(false);
   let joinError = $state("");
@@ -43,8 +53,19 @@
     if (!name || !auth.did) return;
 
     creating = true;
+    createError = "";
     try {
       const rkey = generateTID();
+      if (newBoardPrivate) {
+        if (!auth.agent) return;
+        try {
+          await createBoardSpace(auth.agent, rkey);
+        } catch (err) {
+          console.error("Failed to create space:", err);
+          createError = describeSpaceError(err);
+          return;
+        }
+      }
       const now = new Date().toISOString();
       const defaultColumns: Column[] = [
         { id: generateTID(), name: "To Do", order: 0 },
@@ -61,11 +82,13 @@
         description,
         columns: defaultColumns,
         createdAt: now,
+        ...(newBoardPrivate ? { private: true } : {}),
         syncStatus: "pending",
       });
 
       newBoardName = "";
       newBoardDescription = "";
+      newBoardPrivate = false;
     } catch (err) {
       console.error("Failed to create board:", err);
     } finally {
@@ -73,24 +96,18 @@
     }
   }
 
-  function parseBoardInput(
-    input: string,
-  ): { ownerDid: string; rkey: string } | null {
-    // Try AT URI: at://did/collection/rkey
-    const atMatch = input.match(/^at:\/\/([^/]+)\/([^/]+)\/([^/]+)$/);
-    if (atMatch) {
-      const [, did, collection, rkey] = atMatch;
-      if (collection !== BOARD_COLLECTION) return null;
-      return { ownerDid: did, rkey };
-    }
-
-    // Try web URL: https://host/board/did/rkey
-    const urlMatch = input.match(/\/board\/(did:[^/]+)\/([^/]+)\/?$/);
+  function parseBoardInput(input: string): BoardRef | null {
+    // Web URL: https://host/board/did/rkey, or /private/ for private boards
+    const urlMatch = input.match(
+      /\/(board|private)\/(did:[^/]+)\/([^/#?]+)\/?(?:[#?].*)?$/,
+    );
     if (urlMatch) {
-      return { ownerDid: urlMatch[1], rkey: urlMatch[2] };
+      const [, kind, ownerDid, rkey] = urlMatch;
+      const uri = buildBoardUri(ownerDid, rkey, kind === "private");
+      return { ownerDid, rkey, uri };
     }
 
-    return null;
+    return parseBoardUri(input) ?? parsePrivateBoardUri(input);
   }
 
   async function joinBoard(e: Event) {
@@ -108,17 +125,24 @@
         return;
       }
 
-      const { ownerDid, rkey } = parsed;
+      const { ownerDid, rkey, uri: boardAtUri } = parsed;
+      const isPrivate = parsePrivateBoardUri(boardAtUri) !== null;
+      const path = boardPath({ did: ownerDid, rkey, private: isPrivate });
 
-      // Check if we already have this board
-      const existing = await db.boards.where("rkey").equals(rkey).first();
-      if (existing) {
-        goto(`/board/${ownerDid}/${rkey}`);
+      // Check if we already have this board. The page of a private board does
+      // the rest: it loads the board, and explains why if it can't.
+      const existing = await db.boards
+        .where("rkey")
+        .equals(rkey)
+        .filter((b) => b.did === ownerDid && !!b.private === isPrivate)
+        .first();
+      if (existing || isPrivate) {
+        joinUri = "";
+        goto(path);
         return;
       }
 
       // Fetch the board from Constellation + the participants' PDSes
-      const boardAtUri = buildAtUri(ownerDid, BOARD_COLLECTION, rkey);
       const release = watchBoard(boardAtUri);
       let ok: boolean;
       try {
@@ -137,7 +161,7 @@
       }
 
       joinUri = "";
-      goto(`/board/${ownerDid}/${rkey}`);
+      goto(path);
     } catch (err) {
       console.error("Failed to join board:", err);
       joinError = "Failed to join board.";
@@ -180,11 +204,28 @@
         disabled={creating}
         rows="2"
       ></textarea>
+      <label class="private-option">
+        <input
+          type="checkbox"
+          bind:checked={newBoardPrivate}
+          disabled={creating}
+        />
+        <span>
+          Private
+          <span class="private-hint"
+            >Only people you add can see it. Not end-to-end encrypted.</span
+          >
+        </span>
+      </label>
     </div>
     <button type="submit" disabled={creating || !newBoardName.trim()}>
       {creating ? "Creating..." : "Create Board"}
     </button>
   </form>
+
+  {#if createError}
+    <p class="join-error">{createError}</p>
+  {/if}
 
   <form class="join-board-form" onsubmit={joinBoard}>
     <input
@@ -311,6 +352,20 @@
     font-size: 0.875rem;
     background: var(--color-surface);
     color: var(--color-text);
+  }
+
+  .create-board-form .private-option {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    font-size: 0.875rem;
+    cursor: pointer;
+  }
+
+  .private-hint {
+    margin-left: 0.25rem;
+    font-size: 0.8125rem;
+    color: var(--color-text-secondary);
   }
 
   .create-board-form input:focus,

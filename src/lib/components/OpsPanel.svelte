@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Op, Task } from "$lib/types.js";
-  import { buildAtUri, TASK_COLLECTION } from "$lib/tid.js";
+  import { taskUriOf } from "$lib/tid.js";
   import AuthorBadge from "./AuthorBadge.svelte";
 
   let {
@@ -26,7 +26,7 @@
   const taskTitleByUri = $derived.by(() => {
     const map = new Map<string, string>();
     for (const task of tasks) {
-      const uri = buildAtUri(task.did, TASK_COLLECTION, task.rkey);
+      const uri = taskUriOf(task);
       map.set(uri, task.title);
     }
     return map;

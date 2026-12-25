@@ -11,9 +11,13 @@
     loadBoardsFromConstellation,
     discoverMyBoards,
   } from "$lib/constellation.js";
+  import {
+    discoverPrivateBoards,
+    refreshPrivateBoards,
+  } from "$lib/space-boards.js";
   import { JetstreamSubscription } from "$lib/jetstream.js";
   import { liveQuery, type Subscription } from "dexie";
-  import { buildAtUri, BOARD_COLLECTION, type BoardRef } from "$lib/tid.js";
+  import { boardUriOf, type BoardRef } from "$lib/tid.js";
   import { setDiscovering } from "$lib/discovery.svelte.js";
   import type { Board } from "$lib/types.js";
   import { initTheme, getTheme, cycleTheme } from "$lib/theme.svelte.js";
@@ -63,13 +67,35 @@
     };
   });
 
+  /** Public boards only: private ones are loaded by `space-boards`. */
   function boardRefs(boards: Board[]): BoardRef[] {
-    return boards.map((b) => ({
-      ownerDid: b.did,
-      rkey: b.rkey,
-      uri: buildAtUri(b.did, BOARD_COLLECTION, b.rkey),
-    }));
+    return boards
+      .filter((b) => !b.private)
+      .map((b) => ({ ownerDid: b.did, rkey: b.rkey, uri: boardUriOf(b) }));
   }
+
+  // Private boards have no live events, so refresh them all on a timer. (The
+  // board page also polls the open one, more often.)
+  const PRIVATE_REFRESH_MS = 60_000;
+  $effect(() => {
+    const { agent, did } = auth;
+    if (!agent || !did) return;
+
+    async function refresh() {
+      const startedAt = new Date().toISOString();
+      await refreshPrivateBoards(agent!);
+      const handle = getProfile(did!)?.data?.handle;
+      await generateCatchUpNotifications(did!, handle, startedAt);
+    }
+
+    discoverPrivateBoards(agent, did).then(refresh).catch(console.error);
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        refresh().catch(console.error);
+      }
+    }, PRIVATE_REFRESH_MS);
+    return () => clearInterval(timer);
+  });
 
   // Refresh all local boards (except ones discovery just loaded), then
   // generate catch-up notifications

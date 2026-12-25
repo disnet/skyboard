@@ -4,7 +4,7 @@
   import { createApproval } from "$lib/approvals.js";
   import { blockUser } from "$lib/block.js";
   import { getAuth } from "$lib/auth.svelte.js";
-  import { TASK_COLLECTION, COMMENT_COLLECTION, buildAtUri } from "$lib/tid.js";
+  import { commentUriOf, taskUriOf } from "$lib/tid.js";
   import AuthorBadge from "./AuthorBadge.svelte";
 
   let {
@@ -24,7 +24,7 @@
   const taskTitleByUri = $derived.by(() => {
     const map = new Map<string, string>();
     for (const t of allTasks) {
-      const uri = buildAtUri(t.did, TASK_COLLECTION, t.rkey);
+      const uri = taskUriOf(t);
       map.set(uri, t.title);
     }
     return map;
@@ -54,17 +54,13 @@
 
   async function acceptTask(task: Task) {
     if (!auth.did) return;
-    const taskUri = buildAtUri(task.did, TASK_COLLECTION, task.rkey);
+    const taskUri = taskUriOf(task);
     await createApproval(auth.did, taskUri, boardUri);
   }
 
   async function acceptComment(comment: Comment) {
     if (!auth.did) return;
-    const commentUri = buildAtUri(
-      comment.did,
-      COMMENT_COLLECTION,
-      comment.rkey,
-    );
+    const commentUri = commentUriOf(comment);
     await createApproval(auth.did, commentUri, boardUri);
   }
 

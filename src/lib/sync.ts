@@ -8,7 +8,7 @@ import {
   COMMENT_COLLECTION,
   APPROVAL_COLLECTION,
   REACTION_COLLECTION,
-  buildAtUri,
+  boardUriOf,
 } from "./tid.js";
 import type {
   Board,
@@ -21,6 +21,11 @@ import type {
   BoardRecord,
   TaskRecord,
 } from "./types.js";
+import {
+  deleteBoardRecord,
+  deleteBoardSpace,
+  putBoardRecord,
+} from "./space-api.js";
 import { opToRecord } from "./ops.js";
 import { trustToRecord } from "./trust.js";
 import { commentToRecord } from "./comments.js";
@@ -97,13 +102,14 @@ async function syncPendingToPDSInner(agent: Agent, did: string): Promise<void> {
 
   for (const board of pendingBoards) {
     try {
-      await agent.com.atproto.repo.putRecord({
-        repo: did,
-        collection: BOARD_COLLECTION,
-        rkey: board.rkey,
-        record: boardToRecord(board),
-        validate: false,
-      });
+      await putBoardRecord(
+        agent,
+        did,
+        boardUriOf(board),
+        BOARD_COLLECTION,
+        board.rkey,
+        boardToRecord(board),
+      );
       if (board.id) {
         await db.boards.update(board.id, { syncStatus: "synced" });
       }
@@ -123,13 +129,14 @@ async function syncPendingToPDSInner(agent: Agent, did: string): Promise<void> {
 
   for (const task of pendingTasks) {
     try {
-      await agent.com.atproto.repo.putRecord({
-        repo: did,
-        collection: TASK_COLLECTION,
-        rkey: task.rkey,
-        record: taskToRecord(task),
-        validate: false,
-      });
+      await putBoardRecord(
+        agent,
+        did,
+        task.boardUri,
+        TASK_COLLECTION,
+        task.rkey,
+        taskToRecord(task),
+      );
       if (task.id) {
         await db.tasks.update(task.id, { syncStatus: "synced" });
       }
@@ -150,13 +157,14 @@ async function syncPendingToPDSInner(agent: Agent, did: string): Promise<void> {
 
   for (const op of pendingOps) {
     try {
-      await agent.com.atproto.repo.putRecord({
-        repo: did,
-        collection: OP_COLLECTION,
-        rkey: op.rkey,
-        record: opToRecord(op),
-        validate: false,
-      });
+      await putBoardRecord(
+        agent,
+        did,
+        op.boardUri,
+        OP_COLLECTION,
+        op.rkey,
+        opToRecord(op),
+      );
       if (op.id) {
         await db.ops.update(op.id, { syncStatus: "synced" });
       }
@@ -177,13 +185,14 @@ async function syncPendingToPDSInner(agent: Agent, did: string): Promise<void> {
 
   for (const trust of pendingTrusts) {
     try {
-      await agent.com.atproto.repo.putRecord({
-        repo: did,
-        collection: TRUST_COLLECTION,
-        rkey: trust.rkey,
-        record: trustToRecord(trust),
-        validate: false,
-      });
+      await putBoardRecord(
+        agent,
+        did,
+        trust.boardUri,
+        TRUST_COLLECTION,
+        trust.rkey,
+        trustToRecord(trust),
+      );
       if (trust.id) {
         await db.trusts.update(trust.id, { syncStatus: "synced" });
       }
@@ -204,13 +213,14 @@ async function syncPendingToPDSInner(agent: Agent, did: string): Promise<void> {
 
   for (const comment of pendingComments) {
     try {
-      await agent.com.atproto.repo.putRecord({
-        repo: did,
-        collection: COMMENT_COLLECTION,
-        rkey: comment.rkey,
-        record: commentToRecord(comment),
-        validate: false,
-      });
+      await putBoardRecord(
+        agent,
+        did,
+        comment.boardUri,
+        COMMENT_COLLECTION,
+        comment.rkey,
+        commentToRecord(comment),
+      );
       if (comment.id) {
         await db.comments.update(comment.id, { syncStatus: "synced" });
       }
@@ -231,13 +241,14 @@ async function syncPendingToPDSInner(agent: Agent, did: string): Promise<void> {
 
   for (const approval of pendingApprovals) {
     try {
-      await agent.com.atproto.repo.putRecord({
-        repo: did,
-        collection: APPROVAL_COLLECTION,
-        rkey: approval.rkey,
-        record: approvalToRecord(approval),
-        validate: false,
-      });
+      await putBoardRecord(
+        agent,
+        did,
+        approval.boardUri,
+        APPROVAL_COLLECTION,
+        approval.rkey,
+        approvalToRecord(approval),
+      );
       if (approval.id) {
         await db.approvals.update(approval.id, { syncStatus: "synced" });
       }
@@ -258,13 +269,14 @@ async function syncPendingToPDSInner(agent: Agent, did: string): Promise<void> {
 
   for (const reaction of pendingReactions) {
     try {
-      await agent.com.atproto.repo.putRecord({
-        repo: did,
-        collection: REACTION_COLLECTION,
-        rkey: reaction.rkey,
-        record: reactionToRecord(reaction),
-        validate: false,
-      });
+      await putBoardRecord(
+        agent,
+        did,
+        reaction.boardUri,
+        REACTION_COLLECTION,
+        reaction.rkey,
+        reactionToRecord(reaction),
+      );
       if (reaction.id) {
         await db.reactions.update(reaction.id, { syncStatus: "synced" });
       }
@@ -282,18 +294,27 @@ export async function deleteBoardFromPDS(
   did: string,
   board: Board,
 ): Promise<void> {
+  // A private board goes with its space. A failure must reach the caller:
+  // members would otherwise keep access to a board its owner thinks is gone.
+  if (board.private) {
+    await deleteBoardSpace(agent, did, board.rkey);
+    return;
+  }
+
   // Delete tasks from PDS first
-  const boardUri = buildAtUri(did, BOARD_COLLECTION, board.rkey);
+  const boardUri = boardUriOf(board);
   const tasks = await db.tasks.where("boardUri").equals(boardUri).toArray();
 
   for (const task of tasks) {
     if (task.syncStatus === "synced") {
       try {
-        await agent.com.atproto.repo.deleteRecord({
-          repo: did,
-          collection: TASK_COLLECTION,
-          rkey: task.rkey,
-        });
+        await deleteBoardRecord(
+          agent,
+          did,
+          task.boardUri,
+          TASK_COLLECTION,
+          task.rkey,
+        );
       } catch (err) {
         console.error("Failed to delete task from PDS:", err);
       }
@@ -310,11 +331,13 @@ export async function deleteBoardFromPDS(
   for (const comment of comments) {
     if (comment.syncStatus === "synced") {
       try {
-        await agent.com.atproto.repo.deleteRecord({
-          repo: did,
-          collection: COMMENT_COLLECTION,
-          rkey: comment.rkey,
-        });
+        await deleteBoardRecord(
+          agent,
+          did,
+          comment.boardUri,
+          COMMENT_COLLECTION,
+          comment.rkey,
+        );
       } catch (err) {
         console.error("Failed to delete comment from PDS:", err);
       }
@@ -331,11 +354,13 @@ export async function deleteBoardFromPDS(
   for (const approval of approvals) {
     if (approval.syncStatus === "synced") {
       try {
-        await agent.com.atproto.repo.deleteRecord({
-          repo: did,
-          collection: APPROVAL_COLLECTION,
-          rkey: approval.rkey,
-        });
+        await deleteBoardRecord(
+          agent,
+          did,
+          approval.boardUri,
+          APPROVAL_COLLECTION,
+          approval.rkey,
+        );
       } catch (err) {
         console.error("Failed to delete approval from PDS:", err);
       }
@@ -352,11 +377,13 @@ export async function deleteBoardFromPDS(
   for (const reaction of reactions) {
     if (reaction.syncStatus === "synced") {
       try {
-        await agent.com.atproto.repo.deleteRecord({
-          repo: did,
-          collection: REACTION_COLLECTION,
-          rkey: reaction.rkey,
-        });
+        await deleteBoardRecord(
+          agent,
+          did,
+          reaction.boardUri,
+          REACTION_COLLECTION,
+          reaction.rkey,
+        );
       } catch (err) {
         console.error("Failed to delete reaction from PDS:", err);
       }
@@ -366,11 +393,13 @@ export async function deleteBoardFromPDS(
   // Delete board from PDS
   if (board.syncStatus === "synced") {
     try {
-      await agent.com.atproto.repo.deleteRecord({
-        repo: did,
-        collection: BOARD_COLLECTION,
-        rkey: board.rkey,
-      });
+      await deleteBoardRecord(
+        agent,
+        did,
+        boardUri,
+        BOARD_COLLECTION,
+        board.rkey,
+      );
     } catch (err) {
       console.error("Failed to delete board from PDS:", err);
     }
@@ -384,11 +413,13 @@ export async function deleteCommentFromPDS(
 ): Promise<void> {
   if (comment.syncStatus === "synced") {
     try {
-      await agent.com.atproto.repo.deleteRecord({
-        repo: did,
-        collection: COMMENT_COLLECTION,
-        rkey: comment.rkey,
-      });
+      await deleteBoardRecord(
+        agent,
+        did,
+        comment.boardUri,
+        COMMENT_COLLECTION,
+        comment.rkey,
+      );
     } catch (err) {
       console.error("Failed to delete comment from PDS:", err);
     }
@@ -402,11 +433,13 @@ export async function deleteTaskFromPDS(
 ): Promise<void> {
   if (task.syncStatus === "synced") {
     try {
-      await agent.com.atproto.repo.deleteRecord({
-        repo: did,
-        collection: TASK_COLLECTION,
-        rkey: task.rkey,
-      });
+      await deleteBoardRecord(
+        agent,
+        did,
+        task.boardUri,
+        TASK_COLLECTION,
+        task.rkey,
+      );
     } catch (err) {
       console.error("Failed to delete task from PDS:", err);
     }
@@ -420,11 +453,13 @@ export async function deleteTrustFromPDS(
 ): Promise<void> {
   if (trust.syncStatus === "synced") {
     try {
-      await agent.com.atproto.repo.deleteRecord({
-        repo: did,
-        collection: TRUST_COLLECTION,
-        rkey: trust.rkey,
-      });
+      await deleteBoardRecord(
+        agent,
+        did,
+        trust.boardUri,
+        TRUST_COLLECTION,
+        trust.rkey,
+      );
     } catch (err) {
       console.error("Failed to delete trust from PDS:", err);
     }
@@ -438,11 +473,13 @@ export async function deleteApprovalFromPDS(
 ): Promise<void> {
   if (approval.syncStatus === "synced") {
     try {
-      await agent.com.atproto.repo.deleteRecord({
-        repo: did,
-        collection: APPROVAL_COLLECTION,
-        rkey: approval.rkey,
-      });
+      await deleteBoardRecord(
+        agent,
+        did,
+        approval.boardUri,
+        APPROVAL_COLLECTION,
+        approval.rkey,
+      );
     } catch (err) {
       console.error("Failed to delete approval from PDS:", err);
     }
@@ -456,11 +493,13 @@ export async function deleteReactionFromPDS(
 ): Promise<void> {
   if (reaction.syncStatus === "synced") {
     try {
-      await agent.com.atproto.repo.deleteRecord({
-        repo: did,
-        collection: REACTION_COLLECTION,
-        rkey: reaction.rkey,
-      });
+      await deleteBoardRecord(
+        agent,
+        did,
+        reaction.boardUri,
+        REACTION_COLLECTION,
+        reaction.rkey,
+      );
     } catch (err) {
       console.error("Failed to delete reaction from PDS:", err);
     }

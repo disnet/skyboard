@@ -1,5 +1,5 @@
 import { db } from "./db.js";
-import { TASK_COLLECTION } from "./tid.js";
+import { spaceOf, taskUriOf } from "./tid.js";
 import type { NotificationType } from "./types.js";
 
 const MENTION_RE =
@@ -46,14 +46,23 @@ async function dedupeInsert(
   });
 }
 
+/**
+ * Public and private boards are scanned separately. Private ones only catch up
+ * when polled, so a scan prompted by a public event must not mark them as seen;
+ * `privateSince` is when the poll that precedes a private scan began.
+ */
 export async function generateCatchUpNotifications(
   currentUserDid: string,
   currentUserHandle: string | undefined,
+  privateSince?: string,
 ): Promise<void> {
-  const LAST_SCAN_KEY = "notification-last-scan";
+  const isPrivateScan = privateSince !== undefined;
+  const LAST_SCAN_KEY = isPrivateScan
+    ? `notification-last-scan-private-${currentUserDid}`
+    : "notification-last-scan";
   const lastScan =
     localStorage.getItem(LAST_SCAN_KEY) ?? "1970-01-01T00:00:00Z";
-  const now = new Date().toISOString();
+  const now = privateSince ?? new Date().toISOString();
 
   // Scan recent tasks created by others
   const recentTasks = await db.tasks
@@ -63,6 +72,7 @@ export async function generateCatchUpNotifications(
 
   for (const task of recentTasks) {
     if (task.did === currentUserDid) continue;
+    if ((spaceOf(task.boardUri) !== null) !== isPrivateScan) continue;
 
     const boardRkey = task.boardUri.split("/").pop();
     if (!boardRkey) continue;
@@ -72,7 +82,7 @@ export async function generateCatchUpNotifications(
     await dedupeInsert("task_created", `task:${task.did}:${task.rkey}`, {
       actorDid: task.did,
       boardUri: task.boardUri,
-      taskUri: `at://${task.did}/${TASK_COLLECTION}/${task.rkey}`,
+      taskUri: taskUriOf(task),
       text: task.title.slice(0, 100),
       createdAt: task.createdAt,
     });
@@ -86,6 +96,7 @@ export async function generateCatchUpNotifications(
 
   for (const comment of recentComments) {
     if (comment.did === currentUserDid) continue;
+    if ((spaceOf(comment.boardUri) !== null) !== isPrivateScan) continue;
 
     const boardRkey = comment.boardUri.split("/").pop();
     if (!boardRkey) continue;
@@ -116,6 +127,7 @@ export async function generateCatchUpNotifications(
 
   for (const op of recentOps) {
     if (op.did === currentUserDid) continue;
+    if ((spaceOf(op.boardUri) !== null) !== isPrivateScan) continue;
 
     const boardRkey = op.boardUri.split("/").pop();
     if (!boardRkey) continue;

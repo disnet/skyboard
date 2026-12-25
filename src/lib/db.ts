@@ -25,6 +25,20 @@ type SkyboardDb = Dexie & {
   filterViews: EntityTable<FilterView, "id">;
 };
 
+type LocalChangeListener = (
+  tableName: string,
+  row: { did?: string; rkey?: string },
+) => void;
+let localChangeListener: LocalChangeListener | null = null;
+
+/**
+ * Hear about every row deleted or marked as pending. Hooks belong to one Dexie
+ * instance and signing in opens another, so they are attached in `createDb`.
+ */
+export function onLocalChange(listener: LocalChangeListener): void {
+  localChangeListener = listener;
+}
+
 function createDb(name: string): SkyboardDb {
   const d = new Dexie(name) as SkyboardDb;
 
@@ -173,17 +187,56 @@ function createDb(name: string): SkyboardDb {
     boards: "++id, rkey, did, syncStatus, archived",
   });
 
+  for (const table of d.tables) {
+    table.hook("deleting", (_key, row) => {
+      localChangeListener?.(table.name, row);
+    });
+    table.hook("updating", (changes, _key, row) => {
+      if ((changes as { syncStatus?: string }).syncStatus === "pending") {
+        localChangeListener?.(table.name, row);
+      }
+    });
+  }
+
   return d;
 }
 
 // eslint-disable-next-line import/no-mutable-exports
 export let db: SkyboardDb = createDb("skyboard");
 
+/**
+ * Fill a new database from the one used before private boards existed.
+ *
+ * The old name is retired, not reused, because a tab still running an older
+ * bundle would push any pending row it finds, private ones included, to the
+ * user's public repo. Such a tab keeps the old database, which never holds a
+ * private row. (Dexie reopens after a version bump, so that can't stop it.)
+ */
+async function copyLegacyDb(legacyName: string, next: SkyboardDb) {
+  if (await Dexie.exists(next.name)) return;
+  if (!(await Dexie.exists(legacyName))) return;
+  const legacy = createDb(legacyName);
+  const rows = new Map<string, unknown[]>();
+  try {
+    for (const table of legacy.tables) {
+      rows.set(table.name, await table.toArray());
+    }
+  } finally {
+    legacy.close();
+  }
+  // Runs in the transaction that creates the database, so it can't half-finish
+  next.on("populate", async (tx) => {
+    for (const [name, items] of rows) await tx.table(name).bulkAdd(items);
+  });
+}
+
 export async function openDb(did: string): Promise<void> {
   if (db.isOpen()) {
     db.close();
   }
-  db = createDb(`skyboard-${did}`);
+  const next = createDb(`skyboard-v2-${did}`);
+  await copyLegacyDb(`skyboard-${did}`, next);
+  db = next;
   await db.open();
 }
 

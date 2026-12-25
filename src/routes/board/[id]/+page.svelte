@@ -3,6 +3,7 @@
   import { goto } from "$app/navigation";
   import { db } from "$lib/db.js";
   import { useLiveQuery } from "$lib/db.svelte.js";
+  import { boardPath } from "$lib/tid.js";
   import type { Board } from "$lib/types.js";
 
   const rkey = $derived($page.params.id);
@@ -15,7 +16,7 @@
   // Redirect to the canonical /board/[did]/[rkey] URL
   $effect(() => {
     if (board.current) {
-      goto(`/board/${board.current.did}/${board.current.rkey}`, {
+      goto(boardPath(board.current), {
         replaceState: true,
       });
     }
