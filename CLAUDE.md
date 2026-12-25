@@ -46,6 +46,16 @@ If Constellation can't be reached, or reports no links at all (which is also wha
 
 **Real-time:** one `JetstreamSubscription` (`src/lib/jetstream.ts`) for the whole app, subscribed to all `dev.skyboard.*` collections. Commit events carry the full record, so changes are applied straight to Dexie — no refetch. The watched set is the boards in Dexie plus any being loaded (`watchBoard` returns a release function), so leaving or deleting a board stops its events. The first connection replays from a minute before it was requested, so loads needn't wait for the socket; reconnects (including after a tab was hidden for over a minute) replay from the last `time_us` cursor, and only a gap over an hour reloads the subscribed boards.
 
+### Private boards (atproto spaces)
+
+A private board is one [atproto space](https://atproto.com/specs/space) of type `dev.skyboard.boardSpace`, owned by the board's creator, whose space key is the board's rkey. It holds the same record types as a public board, but each member's records live in their repo _in that space_, and URIs use the `at:space/...` form. Access is a member list (`com.atproto.memberspace`) kept by the owner's PDS; every member can read and edit.
+
+- **Identity:** `Board.private` is local-only. Always build URIs and links with the helpers in `src/lib/tid.ts` (`boardUriOf`, `taskUriOf`, `commentUriOf`, `boardPath`), never by hand. `parseBoardUri` rejects space URIs, which keeps private boards out of Constellation and Jetstream.
+- **Writes:** all go through `putBoardRecord`/`deleteBoardRecord` (`src/lib/space-api.ts`), which pick the space or the public repo from the record's `boardUri`. Calling `com.atproto.repo.*` directly for board data risks publishing a private record.
+- **Reads:** `loadPrivateBoard` (`src/lib/space-boards.ts`) asks the space host which member repos changed, pulls those with `@atproto/lex-space` (loaded on demand), and applies them with `applyBoardSnapshot`. Browsers can't receive space notifications, so the open board is polled every 5s and the rest every 60s.
+- **Trust:** there are no proposals. Only members' repos are loaded, so every author on a private board counts as trusted. Removing a member drops their records from the board, which is how the protocol's writer set works.
+- **Local database:** named `skyboard-v2-<did>`. The old name is retired so that a tab running an older bundle can't find private rows and push them to the public repo.
+
 ### Local-wins and pruning
 
 Both read paths funnel through `src/lib/board-store.ts`, which enforces:
@@ -96,11 +106,12 @@ Board owners configure per-operation permission rules with three scopes: `author
 
 When adding a new AT Protocol record type (lexicon), always do the following:
 
-1. Add `repo:dev.skyboard.<name>` to `OAUTH_SCOPE` in `src/lib/auth.svelte.ts`
+1. Add the collection to `ALL_COLLECTIONS` in `src/lib/tid.ts` (which `OAUTH_SCOPE` is built from), to the `repo:` and `space:` scopes in `static/client-metadata.json`, and to `collections` in `src/lib/lexicons/boardSpace.json`
 2. In the board page (`src/routes/board/[did]/[rkey]/+page.svelte`), add a `$derived` that detects sync errors for the new collection (check for `syncStatus === "error"`) and add a reauth banner prompting the user to sign out and re-login to grant updated permissions (follow the existing pattern used for approvals and reactions)
 
 ### Routing
 
 - `/` — Board list (`src/routes/+page.svelte`)
+- `/private/did:[did]/[rkey]` — Private board; same page component as the public one, members only
 - `/board/[id]` — Board view where `[id]` is the board's `rkey` (`src/routes/board/[id]/+page.svelte`)
 - `/board/did:[did]/[rkey]` — Public board viewer for logged-out users (`src/routes/board/[...path]/+page.svelte`)

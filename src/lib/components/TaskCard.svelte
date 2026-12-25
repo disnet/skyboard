@@ -6,6 +6,7 @@
   import DOMPurify from "dompurify";
   import AuthorBadge from "./AuthorBadge.svelte";
   import { createOp } from "$lib/ops.js";
+  import { taskUriOf } from "$lib/tid.js";
 
   const marked = new Marked({
     renderer: {
@@ -244,11 +245,7 @@
 
   const parentTask = $derived(
     task.effectiveParentTaskUri
-      ? allTasks.find(
-          (t) =>
-            `at://${t.ownerDid}/dev.skyboard.task/${t.rkey}` ===
-            task.effectiveParentTaskUri,
-        )
+      ? allTasks.find((t) => taskUriOf(t) === task.effectiveParentTaskUri)
       : undefined,
   );
 

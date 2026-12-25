@@ -3,6 +3,12 @@
   import type { Board, Trust } from "$lib/types.js";
   import { grantTrust, revokeTrust } from "$lib/trust.js";
   import { getAuth } from "$lib/auth.svelte.js";
+  import {
+    addBoardMember,
+    describeSpaceError,
+    listBoardMembers,
+    removeBoardMember,
+  } from "$lib/space-api.js";
   import AuthorBadge from "./AuthorBadge.svelte";
 
   const TYPEAHEAD_API =
@@ -37,7 +43,48 @@
   let adding = $state(false);
   let debounceTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const trustedDids = $derived(new Set(trusts.map((t) => t.trustedDid)));
+  // A private board's members are kept by the owner's PDS, not as records
+  let members = $state<string[] | null>(null);
+  let membersError = $state<string | null>(null);
+
+  $effect(() => {
+    if (!board.private || !auth.agent) return;
+    listBoardMembers(auth.agent, boardUri).then(
+      (dids) => (members = dids),
+      (err) => (membersError = describeSpaceError(err)),
+    );
+  });
+
+  const trustedDids = $derived(
+    new Set(board.private ? members : trusts.map((t) => t.trustedDid)),
+  );
+
+  async function addPerson(did: string) {
+    if (!auth.did || !auth.agent) return;
+    if (board.private) {
+      await addBoardMember(auth.agent, boardUri, did);
+      members = [...(members ?? []), did];
+    } else {
+      await grantTrust(auth.did, did, boardUri);
+    }
+  }
+
+  async function handleRemoveMember(did: string) {
+    if (!auth.agent) return;
+    if (
+      !confirm(
+        "Remove this person? They lose access, and everything they added to this board is removed from it.",
+      )
+    )
+      return;
+    membersError = null;
+    try {
+      await removeBoardMember(auth.agent, boardUri, did);
+      members = (members ?? []).filter((m) => m !== did);
+    } catch (err) {
+      membersError = describeSpaceError(err);
+    }
+  }
 
   async function save() {
     if (!board.id) return;
@@ -105,12 +152,14 @@
     adding = true;
     addError = null;
     try {
-      await grantTrust(auth.did, did, boardUri);
+      await addPerson(did);
       query = "";
       suggestions = [];
       showSuggestions = false;
-    } catch {
-      addError = "Failed to add user.";
+    } catch (err) {
+      addError = board.private
+        ? describeSpaceError(err)
+        : "Failed to add user.";
     } finally {
       adding = false;
     }
@@ -135,19 +184,21 @@
         return;
       }
       if (trustedDids.has(data.did)) {
-        addError = "User is already trusted.";
+        addError = "User is already added.";
         return;
       }
       if (data.did === auth.did) {
         addError = "You can't add yourself.";
         return;
       }
-      await grantTrust(auth.did, data.did, boardUri);
+      await addPerson(data.did);
       query = "";
       suggestions = [];
       showSuggestions = false;
-    } catch {
-      addError = "Failed to add user.";
+    } catch (err) {
+      addError = board.private
+        ? describeSpaceError(err)
+        : "Failed to add user.";
     } finally {
       adding = false;
     }
@@ -178,38 +229,45 @@
     </div>
 
     <div class="modal-body">
-      <p class="description">
-        All boards are publicly visible on the AT Protocol. This setting
-        controls who can interact with the board. The board owner and trusted
-        users always have full access.
-      </p>
+      {#if board.private}
+        <p class="description">
+          Only you and the people you add can see this board, and everyone added
+          can edit it. Send them the board link once you've added them.
+        </p>
+      {:else}
+        <p class="description">
+          This board is publicly visible on the AT Protocol. This setting
+          controls who can interact with it. The board owner and trusted users
+          always have full access.
+        </p>
 
-      <div class="option-group">
-        <button
-          class="option-card"
-          class:selected={!isOpen}
-          onclick={() => (isOpen = false)}
-        >
-          <strong>Closed</strong>
-          <span class="option-hint">
-            Only you and trusted users can make edits to this board.
-          </span>
-        </button>
-        <button
-          class="option-card"
-          class:selected={isOpen}
-          onclick={() => (isOpen = true)}
-        >
-          <strong>Open</strong>
-          <span class="option-hint">
-            Anyone can propose new tasks and comments. Proposals appear for you
-            to accept or reject.
-          </span>
-        </button>
-      </div>
+        <div class="option-group">
+          <button
+            class="option-card"
+            class:selected={!isOpen}
+            onclick={() => (isOpen = false)}
+          >
+            <strong>Closed</strong>
+            <span class="option-hint">
+              Only you and trusted users can make edits to this board.
+            </span>
+          </button>
+          <button
+            class="option-card"
+            class:selected={isOpen}
+            onclick={() => (isOpen = true)}
+          >
+            <strong>Open</strong>
+            <span class="option-hint">
+              Anyone can propose new tasks and comments. Proposals appear for
+              you to accept or reject.
+            </span>
+          </button>
+        </div>
+      {/if}
 
       <div class="trusted-section">
-        <h4>Trusted Users</h4>
+        <h4>{board.private ? "Members" : "Trusted Users"}</h4>
         <div class="add-section">
           <div class="search-wrapper">
             <input
@@ -253,7 +311,9 @@
                       <span class="suggestion-handle">@{s.handle}</span>
                     </span>
                     {#if trustedDids.has(s.did)}
-                      <span class="already-trusted">Trusted</span>
+                      <span class="already-trusted"
+                        >{board.private ? "Member" : "Trusted"}</span
+                      >
                     {/if}
                   </button>
                 </li>
@@ -265,7 +325,28 @@
           {/if}
         </div>
 
-        {#if trusts.length === 0}
+        {#if board.private}
+          {#if membersError}
+            <p class="add-error">{membersError}</p>
+          {:else if !members}
+            <p class="empty">Loading members...</p>
+          {:else if members.length === 0}
+            <p class="empty">Nobody else can see this board yet.</p>
+          {/if}
+          <div class="trust-list">
+            {#each members ?? [] as did (did)}
+              <div class="trust-item">
+                <AuthorBadge {did} />
+                <button
+                  class="revoke-btn"
+                  onclick={() => handleRemoveMember(did)}
+                >
+                  Remove
+                </button>
+              </div>
+            {/each}
+          </div>
+        {:else if trusts.length === 0}
           <p class="empty">No trusted users yet.</p>
         {:else}
           <div class="trust-list">
@@ -283,8 +364,12 @@
     </div>
 
     <div class="modal-footer">
-      <button class="cancel-btn" onclick={onclose}>Cancel</button>
-      <button class="save-btn" onclick={save}>Save</button>
+      {#if board.private}
+        <button class="save-btn" onclick={onclose}>Done</button>
+      {:else}
+        <button class="cancel-btn" onclick={onclose}>Cancel</button>
+        <button class="save-btn" onclick={save}>Save</button>
+      {/if}
     </div>
   </div>
 </div>

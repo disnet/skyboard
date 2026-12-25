@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { boardPath } from "$lib/tid.js";
   import type { Board } from "$lib/types.js";
 
   let {
@@ -66,7 +67,7 @@
   }}
 />
 
-<a href="/board/{board.did}/{board.rkey}" class="board-card">
+<a href={boardPath(board)} class="board-card">
   {#if board.archived}
     <div class="archived-actions">
       <span class="archived-label">Archived</span>
@@ -127,16 +128,24 @@
         ? "s"
         : ""}</span
     >
-    {#if board.open}
-      <span class="sync-badge open">Open</span>
+    {#if board.private}
+      <span
+        class="sync-badge closed"
+        title="Only the owner and people they add can see this board"
+        >Private</span
+      >
     {:else}
-      <span class="sync-badge closed">Closed</span>
+      {#if board.open}
+        <span class="sync-badge open">Open</span>
+      {:else}
+        <span class="sync-badge closed">Closed</span>
+      {/if}
+      <span
+        class="sync-badge public"
+        title="Anyone can view this board on the AT Protocol network"
+        >Public</span
+      >
     {/if}
-    <span
-      class="sync-badge public"
-      title="All boards are publicly viewable on the AT Protocol network"
-      >Public</span
-    >
     {#if board.syncStatus === "pending"}
       <span class="sync-badge pending">Pending</span>
     {:else if board.syncStatus === "error"}

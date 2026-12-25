@@ -3,6 +3,7 @@
   import { page } from "$app/stores";
   import { db } from "$lib/db.js";
   import { useLiveQuery } from "$lib/db.svelte.js";
+  import { boardPath } from "$lib/tid.js";
   import type { Board } from "$lib/types.js";
 
   let { onclose }: { onclose: () => void } = $props();
@@ -33,7 +34,7 @@
 
   function navigate(board: Board) {
     onclose();
-    goto(`/board/${board.did}/${board.rkey}`);
+    goto(boardPath(board));
   }
 
   function handleKeydown(e: KeyboardEvent) {
@@ -62,7 +63,7 @@
 
   function isCurrentBoard(board: Board): boolean {
     const pathname = $page.url.pathname;
-    return pathname === `/board/${board.did}/${board.rkey}`;
+    return pathname === boardPath(board);
   }
 
   let mouseDownOnBackdrop = false;

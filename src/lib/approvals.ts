@@ -2,6 +2,7 @@ import { db } from "./db.js";
 import { generateTID, APPROVAL_COLLECTION } from "./tid.js";
 import { getAuth } from "./auth.svelte.js";
 import type { Approval, ApprovalRecord } from "./types.js";
+import { deleteBoardRecord } from "./space-api.js";
 import { notifyPendingWrite } from "./sync.js";
 
 export async function createApproval(
@@ -27,11 +28,13 @@ export async function deleteApproval(approval: Approval): Promise<void> {
     const auth = getAuth();
     if (auth.agent) {
       try {
-        await auth.agent.com.atproto.repo.deleteRecord({
-          repo: approval.did,
-          collection: APPROVAL_COLLECTION,
-          rkey: approval.rkey,
-        });
+        await deleteBoardRecord(
+          auth.agent,
+          approval.did,
+          approval.boardUri,
+          APPROVAL_COLLECTION,
+          approval.rkey,
+        );
       } catch (err) {
         console.error("Failed to delete approval from PDS:", err);
       }

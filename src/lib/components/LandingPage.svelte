@@ -6,7 +6,7 @@
       icon: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>`,
       title: "Own Your Data",
       description:
-        "All boards are public and stored in your AT Protocol Personal Data Server. No vendor lock-in \u2014 take your data anywhere.",
+        "Boards are stored in your AT Protocol Personal Data Server. No vendor lock-in \u2014 take your data anywhere.",
     },
     {
       icon: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`,
@@ -28,9 +28,9 @@
     },
     {
       icon: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>`,
-      title: "Public by Default",
+      title: "Public or Private",
       description:
-        "Every board is public and linkable. Anyone can view your boards without signing in \u2014 no account required to browse.",
+        "Share a public board with a link that anyone can open, no account required. Or make it private, for just the people you add.",
     },
     {
       icon: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2"/><circle cx="4" cy="12" r="2"/><circle cx="20" cy="12" r="2"/><line x1="6" y1="12" x2="10" y2="12"/><line x1="14" y1="12" x2="18" y2="12"/><circle cx="12" cy="4" r="2"/><circle cx="12" cy="20" r="2"/><line x1="12" y1="6" x2="12" y2="10"/><line x1="12" y1="14" x2="12" y2="18"/></svg>`,
@@ -69,9 +69,9 @@
       <div class="hero-text">
         <h1>Kanban boards you actually own</h1>
         <p class="hero-subtitle">
-          Collaborative project management built on the AT Protocol. All boards
-          are public and stored in your Personal Data Server &mdash; transparent
-          by default, owned by you.
+          Collaborative project management built on the AT Protocol. Boards live
+          in your Personal Data Server, public or private, and always owned by
+          you.
         </p>
       </div>
       <div class="hero-form">

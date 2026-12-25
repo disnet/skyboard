@@ -1,0 +1,21 @@
+{
+  "lexicon": 1,
+  "id": "dev.skyboard.boardSpace",
+  "defs": {
+    "main": {
+      "type": "space",
+      "description": "A private Skyboard board: one board record, in the authority's repo, plus the records of its members.",
+      "key": "tid",
+      "title": "Skyboard Private Board",
+      "collections": [
+        "dev.skyboard.board",
+        "dev.skyboard.task",
+        "dev.skyboard.op",
+        "dev.skyboard.trust",
+        "dev.skyboard.comment",
+        "dev.skyboard.approval",
+        "dev.skyboard.reaction"
+      ]
+    }
+  }
+}

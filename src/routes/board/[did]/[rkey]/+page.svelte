@@ -5,17 +5,19 @@
   import { useLiveQuery } from "$lib/db.svelte.js";
   import { getAuth } from "$lib/auth.svelte.js";
   import {
-    buildAtUri,
+    buildBoardUri,
+    commentUriOf,
     generateTID,
-    BOARD_COLLECTION,
-    TASK_COLLECTION,
-    COMMENT_COLLECTION,
+    taskUriOf,
   } from "$lib/tid.js";
   import { materializeTasks } from "$lib/materialize.js";
   import { isTrusted, isContentVisible } from "$lib/permissions.js";
   import { deleteBoardFromPDS, notifyPendingWrite } from "$lib/sync.js";
   import { loadBoardFromConstellation } from "$lib/constellation.js";
   import { watchBoard } from "$lib/jetstream.js";
+  import { loadPrivateBoard } from "$lib/space-boards.js";
+  import { describeSpaceError } from "$lib/space-api.js";
+  import { grantTrust } from "$lib/trust.js";
   import type {
     Board,
     Task,
@@ -54,16 +56,62 @@
 
   const ownerDid = $derived($page.params.did ?? "");
   const rkey = $derived($page.params.rkey ?? "");
+  // Private boards are served by the same page, from /private/[did]/[rkey]
+  const isPrivate = $derived($page.route.id?.startsWith("/private/") ?? false);
   const boardUri = $derived(
-    ownerDid && rkey ? buildAtUri(ownerDid, BOARD_COLLECTION, rkey) : "",
+    ownerDid && rkey ? buildBoardUri(ownerDid, rkey, isPrivate) : "",
   );
 
   let loading = $state(true);
   let error = $state<string | null>(null);
+  let needsPermission = $state(false);
+
+  const PRIVATE_POLL_MS = 5_000;
+
+  // Load a private board from its space, then poll it while the tab is visible
+  $effect(() => {
+    const { agent, did } = auth;
+    if (!isPrivate || !ownerDid || !rkey || !agent || !did) return;
+    const ref = { ownerDid, rkey, uri: boardUri };
+    let stopped = false;
+    let joined = false;
+
+    loading = true;
+    error = null;
+    needsPermission = false;
+
+    async function load() {
+      const result = await loadPrivateBoard(agent!, ref);
+      if (stopped) return;
+      loading = false;
+      needsPermission = result === "no-permission";
+      error =
+        result === "no-access"
+          ? "This board doesn't exist, or you don't have access to it. Ask its owner to add you."
+          : result === "failed"
+            ? "Failed to load board"
+            : null;
+      // Opening a board you were added to joins it, so that it also shows up
+      // on your other devices
+      if (result === "ok" && !joined && did !== ref.ownerDid) {
+        joined = true;
+        await grantTrust(did!, ref.ownerDid, ref.uri);
+      }
+    }
+
+    void load();
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") void load();
+    }, PRIVATE_POLL_MS);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  });
 
   // Fetch board data from Constellation + the participants' PDSes
   $effect(() => {
-    if (!ownerDid || !rkey) return;
+    if (isPrivate || !ownerDid || !rkey) return;
 
     loading = true;
     error = null;
@@ -90,7 +138,11 @@
   // Reactive queries from Dexie
   const board = useLiveQuery<Board | undefined>(() => {
     if (!rkey) return undefined;
-    return db.boards.where("rkey").equals(rkey).first();
+    return db.boards
+      .where("rkey")
+      .equals(rkey)
+      .filter((b) => b.did === ownerDid && !!b.private === isPrivate)
+      .first();
   });
 
   const allTasks = useLiveQuery<Task[]>(() => {
@@ -141,7 +193,17 @@
   );
 
   const ownerTrustedDids = $derived(
-    new Set((ownerTrusts.current ?? []).map((t) => t.trustedDid)),
+    isPrivate
+      ? // Only members' records are ever loaded, and every member can edit
+        new Set(
+          [
+            allTasks.current,
+            allOps.current,
+            allComments.current,
+            [{ did: auth.did ?? "" }],
+          ].flatMap((rows) => (rows ?? []).map((r) => r.did)),
+        )
+      : new Set((ownerTrusts.current ?? []).map((t) => t.trustedDid)),
   );
 
   const boardOpen = $derived(board.current?.open ?? false);
@@ -152,6 +214,17 @@
 
   const isBoardOwner = $derived(
     auth.isLoggedIn && board.current?.did === auth.did,
+  );
+
+  // Detect if a private board is failing to sync, which a session from before
+  // private boards existed does on every write
+  const hasPrivateSyncErrors = $derived(
+    isPrivate &&
+      (needsPermission ||
+        board.current?.syncStatus === "error" ||
+        [allTasks, allOps, allComments].some((rows) =>
+          (rows.current ?? []).some((r) => r.syncStatus === "error"),
+        )),
   );
 
   // Detect if approvals are failing to sync (likely a scope/auth issue requiring re-login)
@@ -169,11 +242,7 @@
     const map = new Map<string, number>();
     if (!board.current) return map;
     for (const comment of allComments.current ?? []) {
-      const commentUri = buildAtUri(
-        comment.did,
-        COMMENT_COLLECTION,
-        comment.rkey,
-      );
+      const commentUri = commentUriOf(comment);
       if (
         isContentVisible(
           comment.did,
@@ -240,7 +309,7 @@
       if (t.did === board.current!.did) return false;
       if (blockedDids.has(t.did)) return false;
       if (isTrusted(t.did, board.current!.did, ownerTrustedDids)) return false;
-      const taskUri = buildAtUri(t.did, TASK_COLLECTION, t.rkey);
+      const taskUri = taskUriOf(t);
       return !approvedUris.has(taskUri);
     });
   });
@@ -253,7 +322,7 @@
       if (c.did === board.current!.did) return false;
       if (blockedDids.has(c.did)) return false;
       if (isTrusted(c.did, board.current!.did, ownerTrustedDids)) return false;
-      const commentUri = buildAtUri(c.did, COMMENT_COLLECTION, c.rkey);
+      const commentUri = commentUriOf(c);
       return !approvedUris.has(commentUri);
     });
   });
@@ -266,7 +335,7 @@
       map.set(col.id, []);
     }
     for (const task of materializedTasks) {
-      const taskUri = buildAtUri(task.did, TASK_COLLECTION, task.rkey);
+      const taskUri = taskUriOf(task);
       if (
         isContentVisible(
           task.ownerDid,
@@ -850,7 +919,7 @@
 
   async function handleDiscardErrors(task: MaterializedTask) {
     // Delete ops with sync errors targeting this task
-    const taskUri = buildAtUri(task.ownerDid, TASK_COLLECTION, task.rkey);
+    const taskUri = taskUriOf(task);
     for (const op of task.appliedOps) {
       if (op.syncStatus === "error" && op.id) {
         await db.ops.delete(op.id);
@@ -975,7 +1044,13 @@
     const uri = boardUri;
 
     if (auth.agent && auth.did) {
-      await deleteBoardFromPDS(auth.agent, auth.did, board.current);
+      try {
+        await deleteBoardFromPDS(auth.agent, auth.did, board.current);
+      } catch (err) {
+        console.error("Failed to delete board:", err);
+        alert(`The board was not deleted. ${describeSpaceError(err)}`);
+        return;
+      }
     }
 
     await db.tasks.where("boardUri").equals(uri).delete();
@@ -996,6 +1071,19 @@
     <div class="spinner"></div>
     <p>Loading board...</p>
   </div>
+{:else if needsPermission && !board.current}
+  <div class="error-state">
+    <p>{describeSpaceError({ status: 403 })}</p>
+    <button
+      class="reauth-btn"
+      onclick={async () => {
+        await logout();
+        goto("/");
+      }}
+    >
+      Sign out
+    </button>
+  </div>
 {:else if error && !board.current}
   <div class="error-state">
     <p>{error}</p>
@@ -1013,16 +1101,24 @@
         {:else if !isBoardOwner}
           <span class="shared-badge">Shared</span>
         {/if}
-        {#if boardOpen}
-          <span class="open-badge">Open</span>
+        {#if isPrivate}
+          <span
+            class="closed-badge"
+            title="Only the owner and people they add can see this board"
+            >Private</span
+          >
         {:else}
-          <span class="closed-badge">Closed</span>
+          {#if boardOpen}
+            <span class="open-badge">Open</span>
+          {:else}
+            <span class="closed-badge">Closed</span>
+          {/if}
+          <span
+            class="public-badge"
+            title="Anyone can view this board on the AT Protocol network"
+            >Public</span
+          >
         {/if}
-        <span
-          class="public-badge"
-          title="All boards are publicly viewable on the AT Protocol network"
-          >Public</span
-        >
         {#if auth.isLoggedIn}
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div
@@ -1137,7 +1233,7 @@
             onclick={() => (showPermissions = true)}
           >
             Access
-            {#if (ownerTrusts.current ?? []).length > 0}
+            {#if !isPrivate && (ownerTrusts.current ?? []).length > 0}
               <span class="access-badge"
                 >{(ownerTrusts.current ?? []).length}</span
               >
@@ -1229,6 +1325,22 @@
     {#if !auth.isLoggedIn}
       <div class="readonly-banner">
         Viewing in read-only mode. <a href="/">Sign in</a> to collaborate.
+      </div>
+    {/if}
+
+    {#if hasPrivateSyncErrors}
+      <div class="reauth-banner">
+        This private board isn't syncing. You may need to sign out and back in
+        to grant Skyboard access to private boards.
+        <button
+          class="reauth-btn"
+          onclick={async () => {
+            await logout();
+            goto("/");
+          }}
+        >
+          Sign out
+        </button>
       </div>
     {/if}
 
@@ -1392,9 +1504,7 @@
       {ownerTrustedDids}
       {approvedUris}
       comments={allComments.current ?? []}
-      reactions={reactionsByTask.get(
-        `at://${editingTask.ownerDid}/dev.skyboard.task/${editingTask.rkey}`,
-      )}
+      reactions={reactionsByTask.get(taskUriOf(editingTask))}
       boardLabels={board.current.labels ?? []}
       allTasks={materializedTasks}
       columns={sortedColumns}

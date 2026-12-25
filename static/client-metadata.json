@@ -3,7 +3,7 @@
   "client_name": "Skyboard",
   "client_uri": "https://skyboard.dev",
   "redirect_uris": ["https://skyboard.dev/"],
-  "scope": "atproto repo:dev.skyboard.board repo:dev.skyboard.task repo:dev.skyboard.op repo:dev.skyboard.trust repo:dev.skyboard.comment repo:dev.skyboard.approval repo:dev.skyboard.reaction",
+  "scope": "atproto repo:dev.skyboard.board repo:dev.skyboard.task repo:dev.skyboard.op repo:dev.skyboard.trust repo:dev.skyboard.comment repo:dev.skyboard.approval repo:dev.skyboard.reaction space:dev.skyboard.boardSpace?authority=*&collection=dev.skyboard.board&collection=dev.skyboard.task&collection=dev.skyboard.op&collection=dev.skyboard.trust&collection=dev.skyboard.comment&collection=dev.skyboard.approval&collection=dev.skyboard.reaction&manage=create&manage=update&manage=delete",
   "grant_types": ["authorization_code", "refresh_token"],
   "response_types": ["code"],
   "token_endpoint_auth_method": "none",

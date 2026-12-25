@@ -1,6 +1,6 @@
 import { db } from "./db.js";
 import { revokeTrust } from "./trust.js";
-import { buildAtUri, BOARD_COLLECTION } from "./tid.js";
+import { boardUriOf } from "./tid.js";
 import type { Board } from "./types.js";
 
 /**
@@ -8,7 +8,7 @@ import type { Board } from "./types.js";
  * The board won't reappear in discovery since the trust record is deleted.
  */
 export async function leaveBoard(board: Board, userDid: string): Promise<void> {
-  const boardUri = buildAtUri(board.did, BOARD_COLLECTION, board.rkey);
+  const boardUri = boardUriOf(board);
 
   // Revoke all trust records the current user has for this board
   const userTrusts = await db.trusts
@@ -21,7 +21,11 @@ export async function leaveBoard(board: Board, userDid: string): Promise<void> {
     await revokeTrust(userDid, trust.trustedDid, boardUri);
   }
 
-  // Delete all local data for this board
+  await removeLocalBoard(boardUri);
+}
+
+/** Delete everything held locally for a board. */
+export async function removeLocalBoard(boardUri: string): Promise<void> {
   await db.transaction(
     "rw",
     [
@@ -44,9 +48,7 @@ export async function leaveBoard(board: Board, userDid: string): Promise<void> {
       await db.reactions.where("boardUri").equals(boardUri).delete();
       await db.notifications.where("boardUri").equals(boardUri).delete();
       await db.filterViews.where("boardUri").equals(boardUri).delete();
-      if (board.id) {
-        await db.boards.delete(board.id);
-      }
+      await db.boards.filter((b) => boardUriOf(b) === boardUri).delete();
     },
   );
 }

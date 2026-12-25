@@ -20,6 +20,7 @@ import {
   APPROVAL_COLLECTION,
   REACTION_COLLECTION,
   buildAtUri,
+  spaceOf,
 } from "./tid.js";
 import { validateRecord } from "./record-schemas.js";
 import type {
@@ -53,8 +54,8 @@ export interface RawRecord {
 }
 
 export interface BoardSnapshot {
-  /** The board record itself, straight from the owner's PDS. */
-  boardValue: Record<string, unknown>;
+  /** The board record itself, from the owner's PDS. Omitted if unchanged. */
+  boardValue?: Record<string, unknown>;
   /** Child records keyed by collection, already filtered to this board. */
   records: Map<string, RawRecord[]>;
   /**
@@ -213,6 +214,7 @@ async function upsertBoard(
   did: string,
   rkey: string,
   value: Record<string, unknown>,
+  isPrivate = false,
 ): Promise<void> {
   const validated = validateRecord(BOARD_COLLECTION, value);
   if (!validated) return;
@@ -226,10 +228,17 @@ async function upsertBoard(
     labels: validated.labels as Label[] | undefined,
     open: inferOpen(value),
     createdAt: validated.createdAt as string,
+    ...(isPrivate ? { private: true } : {}),
     syncStatus: "synced",
   };
 
-  const existing = await db.boards.where("rkey").equals(rkey).first();
+  // Matched on all three, so a public record that reuses a private board's
+  // rkey can't overwrite it
+  const existing = await db.boards
+    .where("rkey")
+    .equals(rkey)
+    .filter((b) => b.did === did && !!b.private === isPrivate)
+    .first();
   if (existing?.id) {
     if (existing.syncStatus === "pending") return;
     if (
@@ -506,8 +515,16 @@ export async function applyBoardSnapshot(
 ): Promise<void> {
   const start = snapshot.startedAt;
   await db.transaction("rw", writeTables(), async () => {
-    if (!touchedSince(start, BOARD_COLLECTION, ownerDid, rkey)) {
-      await upsertBoard(ownerDid, rkey, snapshot.boardValue);
+    if (
+      snapshot.boardValue &&
+      !touchedSince(start, BOARD_COLLECTION, ownerDid, rkey)
+    ) {
+      await upsertBoard(
+        ownerDid,
+        rkey,
+        snapshot.boardValue,
+        spaceOf(boardUri) !== null,
+      );
     }
 
     for (const collection of BOARD_CHILD_COLLECTIONS) {
@@ -620,8 +637,12 @@ export async function applyRecordDelete(
 ): Promise<string | null> {
   touch(collection, did, rkey);
   if (collection === BOARD_COLLECTION) {
-    const existing = await db.boards.where("rkey").equals(rkey).first();
-    if (!existing?.id || existing.did !== did) return null;
+    const existing = await db.boards
+      .where("rkey")
+      .equals(rkey)
+      .filter((b) => b.did === did && !b.private)
+      .first();
+    if (!existing?.id) return null;
     if (existing.syncStatus === "pending") return null;
     await db.boards.delete(existing.id);
     return buildAtUri(did, BOARD_COLLECTION, rkey);
