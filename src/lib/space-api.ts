@@ -193,6 +193,40 @@ export async function deleteBoardRecord(
   await agent.com.atproto.repo.deleteRecord({ repo: did, collection, rkey });
 }
 
+async function listTrustRkeys(
+  agent: Agent,
+  userDid: string,
+  boardUri: string,
+): Promise<string[]> {
+  const { records } = await call<{ records: Array<{ rkey: string }> }>(
+    agent,
+    "com.atproto.space.listRecords",
+    {
+      params: {
+        space: spaceOf(boardUri)!,
+        repo: userDid,
+        collection: TRUST_COLLECTION,
+        limit: "100",
+      },
+    },
+  );
+  return records.map((r) => r.rkey);
+}
+
+/**
+ * Undo joining a private board. Being removed and added back leaves more trust
+ * records than the one held locally, and any left over would rejoin the board.
+ */
+export async function leavePrivateBoard(
+  agent: Agent,
+  userDid: string,
+  boardUri: string,
+): Promise<void> {
+  for (const rkey of await listTrustRkeys(agent, userDid, boardUri)) {
+    await deleteBoardRecord(agent, userDid, boardUri, TRUST_COLLECTION, rkey);
+  }
+}
+
 /**
  * The private boards the user owns or has joined. Joining writes a trust
  * record, as on public boards, and leaving deletes it.
@@ -220,19 +254,12 @@ export async function listPrivateBoards(
   const joined = await Promise.all(
     refs.map(async (ref) => {
       if (ref.ownerDid === userDid) return true;
-      const { records } = await call<{ records: unknown[] }>(
-        agent,
-        "com.atproto.space.listRecords",
-        {
-          params: {
-            space: spaceOf(ref.uri)!,
-            repo: userDid,
-            collection: TRUST_COLLECTION,
-            limit: "1",
-          },
-        },
-      );
-      return records.length > 0;
+      try {
+        return (await listTrustRkeys(agent, userDid, ref.uri)).length > 0;
+      } catch (err) {
+        console.warn(`Could not check membership of ${ref.uri}:`, err);
+        return false;
+      }
     }),
   );
   return refs.filter((_, i) => joined[i]);

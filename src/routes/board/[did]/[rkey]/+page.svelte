@@ -74,7 +74,6 @@
     if (!isPrivate || !ownerDid || !rkey || !agent || !did) return;
     const ref = { ownerDid, rkey, uri: boardUri };
     let stopped = false;
-    let joined = false;
 
     loading = true;
     error = null;
@@ -92,9 +91,9 @@
             ? "Failed to load board"
             : null;
       // Opening a board you were added to joins it, so that it also shows up
-      // on your other devices
-      if (result === "ok" && !joined && did !== ref.ownerDid) {
-        joined = true;
+      // on your other devices. Checked on every poll, because being removed and
+      // added back takes a new write to return to the board's writers.
+      if (result === "ok" && did !== ref.ownerDid) {
         await grantTrust(did!, ref.ownerDid, ref.uri);
       }
     }

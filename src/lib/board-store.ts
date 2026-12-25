@@ -9,7 +9,7 @@
  *     one update at commit instead of one per record
  */
 
-import { db } from "./db.js";
+import { db, onLocalChange } from "./db.js";
 import type { Table } from "dexie";
 import {
   BOARD_COLLECTION,
@@ -147,17 +147,17 @@ function childTable(collection: string): Table<ChildRow, number> | null {
   }
 }
 
-// A local delete (task, comment, leaving a board, ...) is newer than an
+// A local delete (task, comment, leaving a board, ...) or edit is newer than an
 // in-flight snapshot's listings, just like a live event, and must not be undone
-// by the snapshot re-adding the row as synced. Hooking Dexie covers every
-// delete site, including `Collection.delete()`.
-for (const collection of [BOARD_COLLECTION, ...BOARD_CHILD_COLLECTIONS]) {
-  const table =
-    collection === BOARD_COLLECTION ? db.boards : childTable(collection);
-  table?.hook("deleting", (_key, row: { did?: string; rkey?: string }) => {
-    if (row?.did && row.rkey) touch(collection, row.did, row.rkey);
-  });
-}
+// by the snapshot writing back what it read. An unsynced edit is protected by
+// its `pending` status, but it may finish syncing before the snapshot applies.
+onLocalChange((tableName, row) => {
+  const collection = [BOARD_COLLECTION, ...BOARD_CHILD_COLLECTIONS].find(
+    (c) =>
+      (c === BOARD_COLLECTION ? db.boards : childTable(c))?.name === tableName,
+  );
+  if (collection && row.did && row.rkey) touch(collection, row.did, row.rkey);
+});
 
 function writeTables() {
   return [

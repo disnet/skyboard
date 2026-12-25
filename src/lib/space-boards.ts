@@ -65,8 +65,8 @@ interface Session {
 /** Hosts forget removed members after 72 hours; start over well before that. */
 const MAX_CURSOR_AGE_MS = 60 * 60 * 1000;
 
-/** The member's account is unavailable, so retrying before it changes is moot. */
-const UNAVAILABLE = ["RepoTakendown", "RepoSuspended", "RepoDeactivated"];
+/** One host that never answers must not hold up the rest of the board. */
+const REQUEST_TIMEOUT_MS = 30_000;
 
 const sessions = new Map<string, Session>();
 
@@ -140,6 +140,7 @@ async function sync(
   ref: BoardRef,
 ): Promise<PrivateLoadResult> {
   const { client } = session;
+  const database = db;
   const me = client.did as string;
   if (!(await findLocalBoard(ref))) {
     // First load, or the local copy was deleted since: nothing to build on
@@ -154,7 +155,10 @@ async function sync(
     let cursor = full ? undefined : session.cursor;
     const changed = new Set<string>(full ? [ref.ownerDid, me] : session.retry);
     const removed = new Set<string>();
-    for await (const entry of client.writers({ cursor })) {
+    for await (const entry of client.writers({
+      cursor,
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    })) {
       const isRemoval = entry.$type === "com.atproto.space.defs#repoRemoved";
       (isRemoval ? removed : changed).add(entry.repo);
       (isRemoval ? changed : removed).delete(entry.repo);
@@ -193,13 +197,13 @@ async function sync(
           .pullRepo({
             repo: did as Did,
             head: known?.head,
+            signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
             lookup: (collection, rkey) =>
               known?.cids.get(`${collection}/${rkey}`),
           })
           .catch((err: unknown) => {
             console.warn(`Could not read ${did} on ${ref.uri}:`, err);
-            const code = (err as { error?: string })?.error ?? "";
-            if (!UNAVAILABLE.includes(code)) failed.add(did);
+            failed.add(did);
             return null;
           });
         if (!pulled) return;
@@ -243,6 +247,9 @@ async function sync(
     }
     // Without the board there is nothing to hang its cards on
     if (!board && !(await findLocalBoard(ref))) return "failed";
+
+    // Signed out meanwhile: `db` is no longer this user's database
+    if (db !== database) return "failed";
 
     await applyBoardSnapshot(ref.ownerDid, ref.rkey, ref.uri, {
       boardValue: board?.value,
@@ -290,11 +297,17 @@ export async function refreshPrivateBoards(agent: Agent): Promise<void> {
   );
 }
 
-/** Load the private boards the user owns or joined on another device. */
+/**
+ * Load the private boards the user owns or joined on another device. Boards
+ * already held are left to `refreshPrivateBoards`: loading one here would bring
+ * it back if the user left or deleted it since it was listed.
+ */
 export async function discoverPrivateBoards(
   agent: Agent,
   userDid: string,
 ): Promise<void> {
+  const held = await db.boards.filter((b) => !!b.private).toArray();
+  const heldUris = new Set(held.map(boardUriOf));
   let refs: BoardRef[];
   try {
     refs = await listPrivateBoards(agent, userDid);
@@ -303,5 +316,9 @@ export async function discoverPrivateBoards(
     console.warn("Could not list private boards:", err);
     return;
   }
-  await Promise.all(refs.map((ref) => loadPrivateBoard(agent, ref)));
+  await Promise.all(
+    refs
+      .filter((ref) => !heldUris.has(ref.uri))
+      .map((ref) => loadPrivateBoard(agent, ref)),
+  );
 }

@@ -73,7 +73,7 @@
     if (!auth.agent) return;
     if (
       !confirm(
-        "Remove this person? They lose access, and everything they added to this board is removed from it.",
+        "Remove this person? Everything they added disappears from this board. If they have it open, they may still see changes for about 10 minutes.",
       )
     )
       return;

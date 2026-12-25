@@ -25,6 +25,20 @@ type SkyboardDb = Dexie & {
   filterViews: EntityTable<FilterView, "id">;
 };
 
+type LocalChangeListener = (
+  tableName: string,
+  row: { did?: string; rkey?: string },
+) => void;
+let localChangeListener: LocalChangeListener | null = null;
+
+/**
+ * Hear about every row deleted or marked as pending. Hooks belong to one Dexie
+ * instance and signing in opens another, so they are attached in `createDb`.
+ */
+export function onLocalChange(listener: LocalChangeListener): void {
+  localChangeListener = listener;
+}
+
 function createDb(name: string): SkyboardDb {
   const d = new Dexie(name) as SkyboardDb;
 
@@ -172,6 +186,17 @@ function createDb(name: string): SkyboardDb {
   d.version(11).stores({
     boards: "++id, rkey, did, syncStatus, archived",
   });
+
+  for (const table of d.tables) {
+    table.hook("deleting", (_key, row) => {
+      localChangeListener?.(table.name, row);
+    });
+    table.hook("updating", (changes, _key, row) => {
+      if ((changes as { syncStatus?: string }).syncStatus === "pending") {
+        localChangeListener?.(table.name, row);
+      }
+    });
+  }
 
   return d;
 }

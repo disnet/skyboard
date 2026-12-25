@@ -1,4 +1,6 @@
 import { db } from "./db.js";
+import { getAuth } from "./auth.svelte.js";
+import { leavePrivateBoard } from "./space-api.js";
 import { revokeTrust } from "./trust.js";
 import { boardUriOf } from "./tid.js";
 import type { Board } from "./types.js";
@@ -9,6 +11,13 @@ import type { Board } from "./types.js";
  */
 export async function leaveBoard(board: Board, userDid: string): Promise<void> {
   const boardUri = boardUriOf(board);
+
+  const { agent } = getAuth();
+  if (board.private && agent) {
+    await leavePrivateBoard(agent, userDid, boardUri).catch((err) =>
+      console.error("Failed to leave board:", err),
+    );
+  }
 
   // Revoke all trust records the current user has for this board
   const userTrusts = await db.trusts
